@@ -32,6 +32,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 API_OPENER = urllib.request.build_opener(NoRedirect)
+NEXT_REQUEST_AT = 0.0
 
 
 def normalize_number(raw):
@@ -48,6 +49,7 @@ def normalize_number(raw):
 
 
 def get_page(key, day, offset, bounds=None):
+    global NEXT_REQUEST_AT
     params = {"created_date": '"' + day.isoformat() + '"',
         "items_per_page": 50, "offset": offset, "sort_order": "ASC"}
     if bounds is not None:
@@ -58,6 +60,10 @@ def get_page(key, day, offset, bounds=None):
     request = urllib.request.Request(API + "?" + query, headers={"X-Api-Key": key, "Accept": "application/json"})
     for attempt in range(5):
         try:
+            delay = NEXT_REQUEST_AT - time.monotonic()
+            if delay > 0:
+                time.sleep(delay)
+            NEXT_REQUEST_AT = time.monotonic() + 1.0
             with API_OPENER.open(request, timeout=45) as response:
                 if int(response.headers.get("X-RateLimit-Remaining", "100")) < 20:
                     raise RateLimited(3600)
