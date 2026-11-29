@@ -1,0 +1,34 @@
+name: Update FTC reported labels
+on:
+  schedule:
+    - cron: '23 19 * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: ftc-feed
+  cancel-in-progress: false
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - name: Test feed validation
+        run: python -m unittest discover -s tests
+      - name: Fetch and validate FTC reports
+        env:
+          FTC_API_KEY: ${{ secrets.FTC_API_KEY }}
+        run: python update_feed.py
+      - name: Publish only validated public data
+        run: |
+          git config user.name 'TagSpam feed updater'
+          git config user.email 'actions@users.noreply.github.com'
+          git add public/ftc-feed.json cache/
+          if ! git diff --cached --quiet; then
+            git commit -m 'Refresh FTC reported labels'
+            git push
+          fi
