@@ -3,6 +3,11 @@ on:
   schedule:
     - cron: '23 19 * * *'
   workflow_dispatch:
+    inputs:
+      validation_only:
+        description: 'Run validation without downloading FTC data'
+        type: boolean
+        default: false
 permissions:
   contents: write
 concurrency:
@@ -19,11 +24,21 @@ jobs:
           python-version: '3.12'
       - name: Test feed validation
         run: python -m unittest discover -s tests
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        if: ${{ !inputs.validation_only }}
+        with:
+          path: |
+            cache
+            partial
+          key: ftc-source-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ftc-source-
       - name: Fetch and validate FTC reports
+        if: ${{ !inputs.validation_only }}
         env:
           FTC_API_KEY: ${{ secrets.FTC_API_KEY }}
-        run: python update_feed.py
+        run: python run_refresh.py
       - name: Publish only validated public data
+        if: ${{ !inputs.validation_only }}
         run: |
           git config user.name 'TagSpam feed updater'
           git config user.email 'actions@users.noreply.github.com'
@@ -32,3 +47,10 @@ jobs:
             git commit -m 'Refresh FTC reported labels'
             git push
           fi
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        if: ${{ always() && !inputs.validation_only }}
+        with:
+          path: |
+            cache
+            partial
+          key: ftc-source-${{ github.run_id }}-${{ github.run_attempt }}
