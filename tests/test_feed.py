@@ -1,10 +1,17 @@
 import unittest
-from datetime import date
+from datetime import date, datetime, timezone
 from unittest.mock import patch
 # Valid-number examples are from the public FTC API documentation.
-from update_feed import normalize_number, fetch_day, build_feed
+from update_feed import normalize_number, fetch_day, build_feed, reusable_day
 
 class FeedTests(unittest.TestCase):
+    def test_quota_retry_reuses_recent_completed_days_but_daily_run_rechecks(self):
+        day = date(2026, 11, 28)
+        item = {"date":"2026-11-28", "fetchedAt":"2026-11-28T20:00:00Z"}
+        self.assertTrue(reusable_day(item, day, day, datetime(2026,11,28,20,30,tzinfo=timezone.utc)))
+        self.assertFalse(reusable_day(item, day, day, datetime(2026,11,29,20,0,tzinfo=timezone.utc)))
+        self.assertFalse(reusable_day(item, day, day, datetime(2026,11,28,19,30,tzinfo=timezone.utc)))
+        self.assertFalse(reusable_day({"date":day.isoformat()}, day, day, datetime.now(timezone.utc)))
     def test_normalization_rejects_bad_source_fields(self):
         self.assertEqual(normalize_number('+1 (678) 505-0054'), 16785050054)
         for value in ['2026-11-23', '20261235', '2025550147', '0000000000', '１２３４５６７８９０', None, 'call 6785050054']:

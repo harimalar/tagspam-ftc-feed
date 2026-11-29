@@ -132,6 +132,20 @@ def atomic_json(path, value):
     temp.replace(path)
 
 
+def reusable_day(item, day, today, now):
+    if item.get("date") != day.isoformat():
+        return False
+    if (today - day).days >= 10:
+        return True
+    # A retry should spend its quota on unfinished work, not repeat completed days.
+    # Normal daily runs still recheck the last ten days for delayed publication.
+    try:
+        checked = datetime.fromisoformat(item["fetchedAt"].replace("Z", "+00:00"))
+        return timedelta(0) <= now - checked < timedelta(hours=1)
+    except (KeyError, ValueError, TypeError):
+        return False
+
+
 def build_feed(days, today, now=None, coverage_days=WINDOW):
     start = today - timedelta(days=coverage_days - 1)
     latest, source_dates = {}, []
@@ -177,12 +191,14 @@ def main():
         day = args.today - timedelta(days=ago)
         path = args.cache / (day.isoformat() + ".json")
         # Capture weekend/holiday publication and late corrections.
-        if path.exists() and ago >= 10:
-            days.append(json.loads(path.read_text()))
+        cached = json.loads(path.read_text()) if path.exists() else None
+        if cached and reusable_day(cached, day, args.today, datetime.now(timezone.utc)):
+            days.append(cached)
         else:
             pending.append(day)
     for day in pending:
         result = fetch_day(key, day, Path("partial") / (day.isoformat() + ".json"))
+        result["fetchedAt"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         days.append(result)
         atomic_json(args.cache / (result["date"] + ".json"), result)
         print(f'{result["date"]}: {result["records"]} reports, {len(result["numbers"])} valid unique numbers', flush=True)
