@@ -123,8 +123,8 @@ def atomic_json(path, value):
     temp.replace(path)
 
 
-def build_feed(days, today, now=None):
-    start = today - timedelta(days=WINDOW - 1)
+def build_feed(days, today, now=None, coverage_days=WINDOW):
+    start = today - timedelta(days=coverage_days - 1)
     latest, source_dates = {}, []
     for item in days:
         reported = date.fromisoformat(item["date"])
@@ -150,7 +150,9 @@ def main():
     parser.add_argument("--output", type=Path, default=Path("public/ftc-feed.json"))
     parser.add_argument("--cache", type=Path, default=Path("cache"))
     parser.add_argument("--today", type=date.fromisoformat, default=datetime.now(timezone.utc).date())
+    parser.add_argument("--days", type=int, choices=range(1, WINDOW + 1), help="Default: 7 for first publication, then 30.")
     args = parser.parse_args()
+    coverage_days = args.days or (WINDOW if args.output.exists() else 7)
     key = args.key_file.read_text().strip() if args.key_file else os.environ.get("FTC_API_KEY", "").strip()
     if not key:
         raise SystemExit("FTC_API_KEY or --key-file is required.")
@@ -162,7 +164,7 @@ def main():
         retry.unlink()
     days, pending = [], []
     args.cache.mkdir(parents=True, exist_ok=True)
-    for ago in range(WINDOW):
+    for ago in range(coverage_days):
         day = args.today - timedelta(days=ago)
         path = args.cache / (day.isoformat() + ".json")
         # Capture weekend/holiday publication and late corrections.
@@ -175,7 +177,7 @@ def main():
         days.append(result)
         atomic_json(args.cache / (result["date"] + ".json"), result)
         print(f'{result["date"]}: {result["records"]} reports, {len(result["numbers"])} valid unique numbers', flush=True)
-    feed = build_feed(days, args.today)
+    feed = build_feed(days, args.today, coverage_days=coverage_days)
     atomic_json(args.output, feed)
     cutoff = args.today - timedelta(days=WINDOW - 1)
     for path in args.cache.glob("*.json"):

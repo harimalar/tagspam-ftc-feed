@@ -6,6 +6,7 @@ This repository publishes **labels only**, generated from the FTC Do Not Call re
 
 - Source: https://www.ftc.gov/policy-notices/open-government/data-sets/do-not-call-data
 - API: https://www.ftc.gov/developer/api/v0/endpoints/do-not-call-dnc-reported-calls-data-api
+- The first publication covers the latest 7 calendar days so new installations can start promptly; subsequent daily runs backfill the rolling 30-day window. `coverageStart` states the actual coverage.
 - Includes valid NANP originating numbers reported within a rolling 30-day window, deduplicated by number and most recent report date.
 - Rejects malformed numbers, N11 service codes, fictional 555-0100…0199 ranges, invalid dates, duplicate pages and incomplete downloads.
 - Exports only caller numbers, report dates and aggregate counts. Does not export complainant information.
