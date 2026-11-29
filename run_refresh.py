@@ -18,8 +18,11 @@ def run():
             if time.monotonic() + error.seconds > deadline:
                 raise SystemExit('FTC quota wait exceeds this job’s time budget. Progress will resume on the next run.') from None
             print('FTC quota wait; resuming after ' + datetime.fromtimestamp(retry_at, timezone.utc).isoformat(), flush=True)
-            while time.time() < retry_at:
-                time.sleep(min(30, retry_at - time.time()))
+            while True:
+                remaining = retry_at - time.time()
+                if remaining <= 0:
+                    break
+                time.sleep(min(30, remaining))
 
 if __name__ == '__main__':
     run()

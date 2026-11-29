@@ -22,7 +22,7 @@ class FeedTests(unittest.TestCase):
         import urllib.error
         from update_feed import get_page, RateLimited
         error = urllib.error.HTTPError('https://api.ftc.gov/v0/dnc-complaints', 429, 'rate limit', {'Retry-After':'2485'}, io.BytesIO(b''))
-        with patch('update_feed.urllib.request.urlopen', side_effect=error) as request:
+        with patch('update_feed.API_OPENER.open', side_effect=error) as request:
             with self.assertRaises(RateLimited) as result: get_page('test', date(2026,11,28), 0)
             self.assertEqual(result.exception.seconds, 2485)
             self.assertEqual(request.call_count, 1)
@@ -70,10 +70,14 @@ class FeedTests(unittest.TestCase):
         response.headers = {'X-RateLimit-Remaining':'1000'}
         response.read.return_value = b'{"data":[]}'
         response.__enter__.return_value = response
-        with patch('update_feed.urllib.request.urlopen', return_value=response) as opener:
+        with patch('update_feed.API_OPENER.open', return_value=response) as opener:
             get_page('test-secret', date(2026,11,1), 0, ('2026-11-01 00:00:00','2026-11-01 01:00:00'))
             request = opener.call_args.args[0]
             self.assertNotIn('test-secret',request.full_url)
             self.assertEqual(request.get_header('X-api-key'), 'test-secret')
             query = urllib.parse.parse_qs(urllib.parse.urlparse(request.full_url).query)
             self.assertEqual(query['created_date_from'], ['"2026-11-01 00:00:00"'])
+
+    def test_api_credentials_never_follow_redirects(self):
+        from update_feed import NoRedirect
+        self.assertIsNone(NoRedirect().redirect_request(None, None, 302, 'redirect', {}, 'https://example.com'))

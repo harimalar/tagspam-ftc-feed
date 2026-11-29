@@ -25,6 +25,15 @@ WINDOW = 30
 MAX_NUMBERS = 500_000
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # Never forward the developer credential to a redirect destination.
+        return None
+
+
+API_OPENER = urllib.request.build_opener(NoRedirect)
+
+
 def normalize_number(raw):
     if not isinstance(raw, str) or not re.fullmatch(r"\+?[\d ()-]+", raw, flags=re.ASCII):
         return None
@@ -49,7 +58,7 @@ def get_page(key, day, offset, bounds=None):
     request = urllib.request.Request(API + "?" + query, headers={"X-Api-Key": key, "Accept": "application/json"})
     for attempt in range(5):
         try:
-            with urllib.request.urlopen(request, timeout=45) as response:
+            with API_OPENER.open(request, timeout=45) as response:
                 if int(response.headers.get("X-RateLimit-Remaining", "100")) < 20:
                     raise RateLimited(3600)
                 payload = json.load(response)
