@@ -147,7 +147,10 @@ def reusable_day(item, day, today, now):
     # Normal daily runs still recheck the last ten days for delayed publication.
     try:
         checked = datetime.fromisoformat(item["fetchedAt"].replace("Z", "+00:00"))
-        return timedelta(0) <= now - checked < timedelta(hours=1)
+        age = now - checked
+        return timedelta(0) <= age < timedelta(hours=1) or (
+            item.get("records", 0) > 0 and (today - day).days >= 3
+            and timedelta(0) <= age < timedelta(days=7))
     except (KeyError, ValueError, TypeError):
         return False
 

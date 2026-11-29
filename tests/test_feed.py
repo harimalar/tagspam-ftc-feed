@@ -12,6 +12,14 @@ class FeedTests(unittest.TestCase):
         self.assertFalse(reusable_day(item, day, day, datetime(2026,11,29,20,0,tzinfo=timezone.utc)))
         self.assertFalse(reusable_day(item, day, day, datetime(2026,11,28,19,30,tzinfo=timezone.utc)))
         self.assertFalse(reusable_day({"date":day.isoformat()}, day, day, datetime.now(timezone.utc)))
+    def test_completed_older_days_recheck_weekly_and_empty_days_recheck_daily(self):
+        item = {"date":"2026-11-24", "records":100, "fetchedAt":"2026-11-25T20:00:00Z"}
+        now = datetime(2026,11,28,20,0,tzinfo=timezone.utc)
+        self.assertTrue(reusable_day(item, date(2026,11,24), date(2026,11,28), now))
+        item["records"] = 0
+        self.assertFalse(reusable_day(item, date(2026,11,24), date(2026,11,28), now))
+        item["records"] = 100
+        self.assertFalse(reusable_day(item, date(2026,11,24), date(2026,12,2), datetime(2026,12,2,20,0,tzinfo=timezone.utc)))
     def test_normalization_rejects_bad_source_fields(self):
         self.assertEqual(normalize_number('+1 (678) 505-0054'), 16785050054)
         for value in ['2026-11-23', '20261235', '2025550147', '0000000000', '１２３４５６７８９０', None, 'call 6785050054']:

@@ -6,7 +6,7 @@ This repository publishes **labels only**, generated from the FTC Do Not Call re
 
 - Source: https://www.ftc.gov/policy-notices/open-government/data-sets/do-not-call-data
 - API: https://www.ftc.gov/developer/api/v0/endpoints/do-not-call-dnc-reported-calls-data-api
-- The first publication covers the latest 7 calendar days so new installations can start promptly; subsequent daily runs backfill the rolling 30-day window. `coverageStart` states the actual coverage.
+- The initial bundled feed was built from official daily CSV downloads and verified API caches across a 30-day window. `coverageStart` states the actual coverage. An API-only first publication defaults to 7 days, then backfills to 30.
 - Includes valid NANP originating numbers reported within a rolling 30-day window, deduplicated by number and most recent report date.
 - Rejects malformed numbers, N11 service codes, fictional 555-0100…0199 ranges, invalid dates, duplicate pages and incomplete downloads.
 - Exports only caller numbers, report dates and aggregate counts. Does not export complainant information.
@@ -14,7 +14,7 @@ This repository publishes **labels only**, generated from the FTC Do Not Call re
 
 ## Refresh
 
-The GitHub Actions workflow requests an update daily at **19:23 UTC**, after typical FTC weekday publication. GitHub may delay scheduled runs; weekends and holidays may have no new source data. The last ten source dates are fetched again to pick up delayed publication. A failed or empty/stale response preserves the last good feed. Workflow failures appear in Actions and use the account's GitHub notification settings.
+The GitHub Actions workflow requests an update daily at **19:23 UTC**, after typical FTC weekday publication. GitHub may delay scheduled runs; weekends and holidays may have no new source data. New dates, the newest two days, and empty dates within the last ten days are checked daily for delayed publication. Completed older dates within that ten-day period are checked weekly. Retries reuse work completed within the previous hour. A failed or empty/stale response preserves the last good feed. Workflow failures appear in Actions and use the account's GitHub notification settings.
 
 `public/ftc-feed.json` is the app endpoint. `cache/` contains only normalized public numbers and counts. The application also ships a copy for offline first launch. Apps schedule daily background checks (weekly is optional), catch up on launch, and keep matching calls offline. iOS controls when background tasks run. Expiry is applied at each app refresh; an app that is never allowed to run cannot update the iOS directory.
 
