@@ -247,7 +247,7 @@ def reusable_day(item, day, today, now):
         checked = datetime.fromisoformat(item["fetchedAt"].replace("Z", "+00:00"))
         age = now - checked
         return timedelta(0) <= age < timedelta(hours=1) or (
-            item.get("records", 0) > 0 and (today - day).days >= 3
+            item.get("records", 0) > 0 and (today - day).days >= 2
             and timedelta(0) <= age < timedelta(days=7))
     except (KeyError, ValueError, TypeError):
         return False
@@ -305,6 +305,11 @@ def main():
             pending.append(day)
     for day in sorted(pending):
         result = fetch_day(key, day, Path("partial") / (day.isoformat() + ".json"))
+        existing_path = args.cache / (day.isoformat() + ".json")
+        if existing_path.exists() and result["records"] == 0:
+            existing = json.loads(existing_path.read_text())
+            if existing.get("records", 0) > 0:
+                raise RuntimeError(f"FTC returned an empty recheck for previously populated {day}; preserving last good feed.")
         result["fetchedAt"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         days.append(result)
         atomic_json(args.cache / (result["date"] + ".json"), result)

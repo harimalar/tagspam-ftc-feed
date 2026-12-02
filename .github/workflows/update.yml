@@ -32,8 +32,8 @@ jobs:
           path: |
             cache
             partial
-          key: ftc-source-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: ftc-source-
+          key: ftc-source-v2-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ftc-source-v2-
       - name: Fetch and validate FTC reports
         id: refresh
         if: ${{ !inputs.validation_only }}
@@ -57,4 +57,4 @@ jobs:
           path: |
             cache
             partial
-          key: ftc-source-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ftc-source-v2-${{ github.run_id }}-${{ github.run_attempt }}
