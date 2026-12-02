@@ -2,7 +2,7 @@ import unittest
 from datetime import date, datetime, timezone
 from unittest.mock import patch
 # Valid-number examples are from the public FTC API documentation.
-from update_feed import normalize_number, fetch_day, build_feed, reusable_day
+from update_feed import normalize_number, fetch_day_by_time as fetch_day, build_feed, reusable_day
 
 class FeedTests(unittest.TestCase):
     def test_quota_retry_reuses_recent_completed_days_but_daily_run_rechecks(self):

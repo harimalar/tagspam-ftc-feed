@@ -8,11 +8,17 @@ import os
 from pathlib import Path
 import re
 import time
+from email.utils import parsedate_to_datetime
 
-class RateLimited(RuntimeError):
-    def __init__(self, seconds):
+class RefreshDeferred(RuntimeError):
+    def __init__(self, seconds, message="Refresh work budget reached; progress saved."):
         self.seconds = max(60, int(seconds))
-        super().__init__(f"FTC quota resets in about {self.seconds // 60 + 1} minutes. Progress saved; feed unchanged.")
+        super().__init__(message)
+
+
+class RateLimited(RefreshDeferred):
+    def __init__(self, seconds):
+        super().__init__(seconds, "FTC request quota paused the download; progress saved and feed unchanged.")
 
 import urllib.error
 import urllib.parse
@@ -33,6 +39,18 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 API_OPENER = urllib.request.build_opener(NoRedirect)
 NEXT_REQUEST_AT = 0.0
+REQUEST_DEADLINE = None
+QUOTA_RETRY_AT = 0.0
+
+
+def retry_seconds(value, default=3600):
+    try:
+        return max(60, int(value))
+    except (TypeError, ValueError):
+        try:
+            return max(60, int(parsedate_to_datetime(value).timestamp() - time.time()) + 1)
+        except (TypeError, ValueError, OverflowError):
+            return default
 
 
 def normalize_number(raw):
@@ -48,10 +66,10 @@ def normalize_number(raw):
     return int("1" + digits)
 
 
-def get_page(key, day, offset, bounds=None):
-    global NEXT_REQUEST_AT
+def get_page(key, day, offset, bounds=None, sort_order="ASC"):
+    global NEXT_REQUEST_AT, QUOTA_RETRY_AT
     params = {"created_date": '"' + day.isoformat() + '"',
-        "items_per_page": 50, "offset": offset, "sort_order": "ASC"}
+        "items_per_page": 50, "offset": offset, "sort_order": sort_order}
     if bounds is not None:
         params.pop("created_date")
         params["created_date_from"] = '"' + bounds[0] + '"'
@@ -60,13 +78,18 @@ def get_page(key, day, offset, bounds=None):
     request = urllib.request.Request(API + "?" + query, headers={"X-Api-Key": key, "Accept": "application/json"})
     for attempt in range(5):
         try:
-            delay = NEXT_REQUEST_AT - time.monotonic()
+            if QUOTA_RETRY_AT > time.time():
+                raise RateLimited(QUOTA_RETRY_AT - time.time() + 1)
+            delay = max(0, NEXT_REQUEST_AT - time.monotonic())
+            if REQUEST_DEADLINE is not None and time.monotonic() + delay >= REQUEST_DEADLINE:
+                raise RefreshDeferred(60)
             if delay > 0:
                 time.sleep(delay)
             NEXT_REQUEST_AT = time.monotonic() + 1.0
             with API_OPENER.open(request, timeout=45) as response:
                 if int(response.headers.get("X-RateLimit-Remaining", "100")) < 20:
-                    raise RateLimited(3600)
+                    # Keep this valid page; pause before the next request.
+                    QUOTA_RETRY_AT = time.time() + retry_seconds(response.headers.get("Retry-After"))
                 payload = json.load(response)
             rows = payload.get("data")
             if not isinstance(rows, list) or len(rows) > 50:
@@ -74,17 +97,20 @@ def get_page(key, day, offset, bounds=None):
             return rows
         except urllib.error.HTTPError as error:
             if error.code == 429:
-                raise RateLimited(error.headers.get("Retry-After", "3600")) from None
+                raise RateLimited(retry_seconds(error.headers.get("Retry-After"))) from None
             if error.code not in (500, 502, 503, 504) or attempt == 4:
                 raise RuntimeError(f"FTC API returned HTTP {error.code}; preserving last good feed.") from None
-            time.sleep(min(30, max(2 ** attempt, int(error.headers.get("Retry-After", "0")))))
+            wait = retry_seconds(error.headers.get("Retry-After"), 2 ** attempt) if error.headers.get("Retry-After") else 2 ** attempt
+            if wait > 30:
+                raise RefreshDeferred(wait, "FTC requested a retry later; progress saved.") from None
+            time.sleep(wait)
         except (urllib.error.URLError, TimeoutError):
             if attempt == 4:
                 raise RuntimeError("FTC API unavailable; preserving last good feed.") from None
             time.sleep(2 ** attempt)
 
 
-def fetch_day(key, day, partial=None):
+def fetch_day_by_time(key, day, partial=None):
     """Partition closed timestamp windows; don't depend on unreliable record-total metadata.
 
     A full 50-row response might be truncated, so split it. Adjacent windows have
@@ -128,6 +154,78 @@ def fetch_day(key, day, partial=None):
         if requests % 50 == 0:
             print(f"{day}: {count} reports checked; {len(pending)} time windows remaining", flush=True)
     if partial: partial.unlink(missing_ok=True)
+    return {"date":day.isoformat(), "numbers":sorted(numbers), "records":count, "rejected":rejected}
+
+
+def page_records(rows, bounds, descending=False):
+    """Validate source ordering/identity without retaining complainant fields."""
+    result = []
+    for row in rows:
+        identifier = row.get("id")
+        created = str(row.get("attributes", {}).get("created-date", "")).replace("T", " ")[:19]
+        if not isinstance(identifier, str) or not identifier or not bounds[0] <= created <= bounds[1]:
+            raise RuntimeError("FTC page identity or timestamp is invalid; feed unchanged.")
+        result.append((created, hashlib.sha256(identifier.encode()).hexdigest(),
+                       normalize_number(row.get("attributes", {}).get("company-phone-number"))))
+    dates = [r[0] for r in result]
+    if dates != sorted(dates, reverse=descending):
+        raise RuntimeError("FTC page ordering changed; feed unchanged.")
+    if len({r[1] for r in result}) != len(result):
+        raise RuntimeError("FTC returned duplicate report IDs; feed unchanged.")
+    return result
+
+
+def fetch_day(key, day, partial=None):
+    """Read documented 50-record offset pages, ignoring malformed total metadata.
+
+    Verify IDs and timestamps on every page, then check the opposite end of the
+    date range to catch truncated pagination. Retain old time-window checkpoints.
+    """
+    saved = json.loads(partial.read_text()) if partial and partial.exists() else {}
+    if saved.get("strategy") == "time":
+        return fetch_day_by_time(key, day, partial)
+    bounds = (day.isoformat() + " 00:00:00", day.isoformat() + " 23:59:59")
+    numbers, seen, count, rejected, last, head = set(), set(), 0, 0, bounds[0], []
+    resume = (saved.get("strategy") == "offset-v1" and saved.get("date") == day.isoformat()
+              and day < datetime.now(timezone.utc).date() - timedelta(days=3))
+    if resume:
+        head_check = page_records(get_page(key, day, 0, bounds), bounds)
+        if [r[1] for r in head_check] == saved["head"]:
+            numbers, seen = set(saved["numbers"]), set(saved["seen"])
+            count, rejected, last, head = saved["records"], saved["rejected"], saved["last"], saved["head"]
+    while True:
+        rows = page_records(get_page(key, day, count, bounds), bounds)
+        if (rows and rows[0][0] < last) or any(r[1] in seen for r in rows):
+            raise RuntimeError("FTC pagination repeated or reordered reports; feed unchanged.")
+        if count == 0:
+            head = [r[1] for r in rows]
+        for created, identifier, number in rows:
+            seen.add(identifier)
+            if number is None:
+                rejected += 1
+            else:
+                numbers.add(number)
+            last = created
+        count += len(rows)
+        if count > 200_000:
+            raise RuntimeError(f"FTC daily volume exceeded the safe limit for {day}; feed unchanged.")
+        if partial:
+            atomic_json(partial, {"strategy":"offset-v1", "date":day.isoformat(),
+                "numbers":sorted(numbers), "seen":sorted(seen), "records":count,
+                "rejected":rejected, "last":last, "head":head})
+        if len(rows) < 50:
+            tail = page_records(get_page(key, day, 0, bounds, sort_order="DESC"), bounds, descending=True)
+            if (bool(tail) != bool(count) or (tail and tail[0][0] != last)
+                    or any(r[1] not in seen for r in tail)):
+                # Start this date over if the dataset changed during pagination.
+                if partial:
+                    partial.unlink(missing_ok=True)
+                raise RuntimeError("FTC pagination could not verify the final reports; feed unchanged.")
+            break
+        if count % 2500 == 0:
+            print(f"{day}: {count} reports checked with offset pagination", flush=True)
+    if partial:
+        partial.unlink(missing_ok=True)
     return {"date":day.isoformat(), "numbers":sorted(numbers), "records":count, "rejected":rejected}
 
 
@@ -205,7 +303,7 @@ def main():
             days.append(cached)
         else:
             pending.append(day)
-    for day in pending:
+    for day in sorted(pending):
         result = fetch_day(key, day, Path("partial") / (day.isoformat() + ".json"))
         result["fetchedAt"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         days.append(result)
