@@ -1,4 +1,6 @@
 import json
+import contextlib
+import io
 import os
 from pathlib import Path
 import tempfile
@@ -15,8 +17,11 @@ class RunnerTests(unittest.TestCase):
         self.original=Path.cwd();os.chdir(self.temp.name)
         self.env=patch.dict(os.environ,{'FTC_RESUME_ONLY':'false','GITHUB_OUTPUT':'outputs','GITHUB_STEP_SUMMARY':'summary'})
         self.env.start()
+        self.stdout=contextlib.redirect_stdout(io.StringIO())
+        self.stdout.__enter__()
         Path('public').mkdir();Path('public/ftc-feed.json').write_text('last-good-feed')
     def tearDown(self):
+        self.stdout.__exit__(None,None,None)
         self.env.stop();os.chdir(self.original);self.temp.cleanup()
     def test_quota_pause_does_not_publish_or_wait_and_preserves_retry(self):
         with patch('update_feed.main',side_effect=update_feed.RateLimited(2400)),patch('time.sleep') as sleep:
